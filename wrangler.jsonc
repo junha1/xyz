@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "xyz",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-14",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    // Needed so sf2026.junha.xyz/ doesn't hit index.html before the worker runs.
+    "run_worker_first": true
+  },
+  "routes": [
+    { "pattern": "junha.xyz", "custom_domain": true },
+    { "pattern": "sf2026.junha.xyz", "custom_domain": true }
+  ]
+}
