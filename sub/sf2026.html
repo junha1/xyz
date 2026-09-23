@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Silicon Valley 2026</title>
+<title>San Francisco 2026</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   #c { position: absolute; display: block; }
@@ -2175,9 +2175,14 @@ function ensureAudioContext() {
   }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
-  sound_ctx = new AC();
+  sound_buildGraph(new AC(), sound_muted ? 0 : 0.7);
+}
+
+// Master gain, SFX and music buses, and the shared noise buffer on audio context `ac`.
+function sound_buildGraph(ac, masterGain) {
+  sound_ctx = ac;
   sound_master = sound_ctx.createGain();
-  sound_master.gain.value = sound_muted ? 0 : 0.7;
+  sound_master.gain.value = masterGain;
   sound_master.connect(sound_ctx.destination);
   sound_sfxBus = sound_ctx.createGain();
   sound_sfxBus.gain.value = 0.8;
@@ -2324,15 +2329,14 @@ function resetMusic() {
   sound_musicUpTo = null;
 }
 
-function scheduleMusic(t, speed) {
-  if (!sound_ctx || sound_muted) return;
-  const now = sound_ctx.currentTime;
-  const from = sound_musicUpTo ?? t, to = t + 0.2 * speed;
-  if (to <= from) return;
+// Schedule the music notes whose playhead time lies in (from, to]; `whenOf` maps playhead time
+// to audio-context time. Returns the scheduled nodes with their end times.
+function sound_musicNotes(from, to, speed, whenOf) {
+  const scheduled = [];
   for (let n = Math.ceil(from / SOUND_EIGHTH + 1e-6); n * SOUND_EIGHTH <= to; n++) {
     const et = n * SOUND_EIGHTH;
-    if (et < t - 0.001 || SOUND_SILENCE.some(([a, b]) => et >= a && et < b)) continue;
-    const when = now + (et - t) / speed, len = (SOUND_EIGHTH / speed) * 0.8;
+    if (SOUND_SILENCE.some(([a, b]) => et >= a && et < b)) continue;
+    const when = whenOf(et), len = (SOUND_EIGHTH / speed) * 0.8;
     const step = n % 32, bar = Math.floor(step / 8);
     const nodes = [];
     nodes.push(sound_noiseBurst(when, 0.03, step % 2 ? 0.18 : 0.1, 'highpass', 7000, 7000, 0.7, sound_musicBus, 0.001));
@@ -2343,17 +2347,39 @@ function scheduleMusic(t, speed) {
     if (SOUND_MELODY[step] !== null) {
       nodes.push(sound_tone('square', [[0, sound_midiHz(SOUND_MELODY[step])]], when, len, 0.16, sound_musicBus, 0.005));
     }
-    for (const node of nodes) sound_musicNodes.push({ node, end: when + len * 2 });
+    for (const node of nodes) scheduled.push({ node, end: when + len * 2 });
   }
+  return scheduled;
+}
+
+function scheduleMusic(t, speed) {
+  if (!sound_ctx || sound_muted) return;
+  const now = sound_ctx.currentTime;
+  const from = Math.max(sound_musicUpTo ?? t, t - 0.001), to = t + 0.2 * speed;
+  if (to <= from) return;
+  sound_musicNodes.push(...sound_musicNotes(from, to, speed, (et) => now + (et - t) / speed));
   sound_musicUpTo = to;
   if (sound_musicNodes.length > 200) sound_musicNodes = sound_musicNodes.filter((n) => n.end > now);
+}
+
+// Render the whole soundtrack (every cue plus the music) offline at `speed`, for video export.
+// Resolves to a mono AudioBuffer whose time 0 is playhead t = 0.
+function renderSoundtrack(cues, speed) {
+  const live = [sound_ctx, sound_master, sound_sfxBus, sound_musicBus, sound_noise];
+  const sampleRate = 48000;
+  sound_buildGraph(new OfflineAudioContext(1, Math.ceil((DURATION / speed + 1) * sampleRate), sampleRate), 0.7);
+  const offline = sound_ctx;
+  for (const cue of cues) SOUND_SFX[cue.name](cue.t / speed, cue.pitch || 1);
+  sound_musicNotes(0, DURATION, speed, (et) => et / speed);
+  [sound_ctx, sound_master, sound_sfxBus, sound_musicBus, sound_noise] = live;
+  return offline.startRendering();
 }
 </script>
 <script>
 // src/scenes/00_title.js
-// 'SILICON VALLEY 2026' title: letters drop in with a bounce, the year slams in, optional
+// 'SAN FRANCISCO 2026' title: letters drop in with a bounce, the year slams in, optional
 // suck-out and charring. Shared by the cold open (Scene 1) and the end card (Scene 10).
-const TITLE_WORD = 'SILICON VALLEY';
+const TITLE_WORD = 'SAN FRANCISCO';
 const titleRng = mulberry32(1402);
 const TITLE_TILTS = TITLE_WORD.split('').map(() => ((titleRng() * 2 - 1) * 4 * Math.PI) / 180);
 const TITLE_DUST = Array.from({ length: 12 }, (_, i) => ({
@@ -2376,7 +2402,7 @@ function titleLayout(ctx) {
 }
 
 // o: { t0 (first letter drop), stagger, dropDur, y (letters), yearAt, yearY, suckAt?, charred: 0..1 }
-function drawSiliconValleyTitle(ctx, t, o) {
+function drawFilmTitle(ctx, t, o) {
   const xs = titleLayout(ctx);
   let k = 0; // index among non-space letters
   TITLE_WORD.split('').forEach((ch, i) => {
@@ -2596,7 +2622,7 @@ function coldOpenTokkyPos(t) {
 function drawColdOpenScene(ctx, t) {
   drawColdOpenBackground(ctx, t);
 
-  drawSiliconValleyTitle(ctx, t, { t0: 0.1, stagger: 0.035, dropDur: 0.28, y: 380, yearAt: 0.8, yearY: 560, suckAt: 2.4 });
+  drawFilmTitle(ctx, t, { t0: 0.1, stagger: 0.035, dropDur: 0.28, y: 380, yearAt: 0.8, yearY: 560, suckAt: 2.4 });
 
   // Byte pops up from below the frame (stretch), lands with a squash, then waves.
   if (t >= 1.6) {
@@ -6472,7 +6498,7 @@ function drawGoodnightEndCard(ctx, t) {
   ctx.restore();
 
   const charred = prog(t, 44.42, 44.55);
-  drawSiliconValleyTitle(ctx, t, { t0: 42.4, stagger: 0.02, dropDur: 0.14, y: 250, yearAt: 42.75, yearY: 425, charred });
+  drawFilmTitle(ctx, t, { t0: 42.4, stagger: 0.02, dropDur: 0.14, y: 250, yearAt: 42.75, yearY: 425, charred });
 
   const subS = popScale(t, 43.0);
   if (subS > 0) {
@@ -6615,7 +6641,7 @@ const SHAKES = [
 
 // Sound cues fire once when the playhead crosses them during normal playback (never while seeking).
 const CUES = [
-  ...'SILICONVALLEY'.split('').map((_, i) => ({ t: 0.1 + i * 0.035, name: 'click', pitch: 1 + i * 0.08 })),
+  ...TITLE_WORD.replace(/ /g, '').split('').map((_, i) => ({ t: 0.1 + i * 0.035, name: 'click', pitch: 1 + i * 0.08 })),
   { t: 0.8, name: 'boing' }, { t: 0.8, name: 'thump' },
   { t: 2.0, name: 'whoosh' }, { t: 2.4, name: 'pop' },
   { t: 2.8, name: 'whoosh' },
@@ -6830,8 +6856,8 @@ function drawTransitionOverlay(c, t) {
   }
 }
 
-// Plays at 0.5x by default so the dense jokes stay readable; keys 1-3 still switch speed.
-const player = { t: 0, playing: false, speed: 0.5, loop: true, debug: false, muted: true, scrubbing: false, anchorT: 0, anchorNow: 0, fps: 60 };
+// Plays at 0.35x by default so the dense jokes stay readable; keys 1-3 still switch speed.
+const player = { t: 0, playing: false, speed: 0.35, loop: true, debug: false, muted: true, scrubbing: false, anchorT: 0, anchorNow: 0, fps: 60 };
 
 function renderFrame(t) {
   ctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
@@ -6957,7 +6983,11 @@ renderFrame(0);
 requestAnimationFrame(tick);
 
 // Automation hook for frame snapshots: pauses and renders an exact time.
-window.anim = { seek: (t) => { setPlaying(false); seek(t); }, scenes: SCENES };
+window.anim = {
+  seek: (t) => { setPlaying(false); seek(t); },
+  speed: player.speed,
+  soundtrack: () => renderSoundtrack(CUES, player.speed),
+};
 </script>
 </body>
 </html>
